@@ -17,7 +17,7 @@ const amount=n=>n+' '+(n%100>=11&&n%100<=14?'заметок':n%10===1?'заме�
 const active=()=>db.notes.filter(n=>!n.deleted)
 const folder=k=>db.folders.find(f=>f.id===k), find=k=>db.notes.find(n=>n.id===k)
 const folderPath=k=>Listok.path(db,k).map(f=>f.name).join(' / ')
-const title=n=>n.title.trim()||n.body.trim().split('\n')[0].slice(0,80)||n.checks.find(c=>c.text.trim())?.text.trim()||'Без названия'
+const title=n=>n.title.trim()||n.body.trim().split('\n')[0].slice(0,80)||n.checks.find(c=>c.text.trim())?.text.trim()||n.files[0]?.name||(n.voices.length?'Голосовая заметка':n.photos.length?'Фотография':'Без названия')
 const plain=n=>[n.title,n.body,...n.checks.map(c=>(c.done?'✓ ':'○ ')+c.text)].filter(Boolean).join('\n')
 const tints=['#27715c','#a06022','#515fa0','#974b52','#416e8b','#825a91']
 const palette=['Зелёный','Охра','Синий','Розовый','Голубой','Сиреневый']
@@ -45,16 +45,18 @@ function complain(text){
  if(!sheet.open)return toast(text)
  const el=$('#sheet .error');el.hidden=false;el.textContent=text;el.scrollIntoView({block:'nearest'})
 }
-function dismiss(){sheet.close();document.body.classList.remove('overlay')}
-sheet.addEventListener('close',()=>{if(!sheet.open)document.body.classList.remove('overlay')})
+function dismiss(){Guard.clear();sheet.close();sheet.replaceChildren();document.body.classList.remove('overlay')}
+sheet.addEventListener('cancel',e=>{if(Guard.busy())e.preventDefault()})
+sheet.addEventListener('close',()=>{if(!sheet.open){Guard.clear();sheet.replaceChildren();document.body.classList.remove('overlay')}})
 function notice(){
  if(!native||!draft?.remind||!$('#warning'))return
  $('#warning').textContent=permission==='denied'?'Уведомления отключены в настройках iPhone.':''
 }
 async function schedule(){
- if(!native)return
+ if(!native||!ready)return
  try{
   const result=await Store.sync(db)
+  if(!ready)return
   permission=result.status
   notice()
   if(result.total&&permission!=='granted')toast('Разрешите уведомления «Листка» в настройках iPhone.')
@@ -65,7 +67,7 @@ async function persist(sync=false){
  const v=++activity
  unsaved=true
  try{
-  await Store.save(db)
+  await Store.save(db,sync||document.hidden||Guard.busy())
   if(v===activity){
    unsaved=false;failure('')
    if($('#saved'))$('#saved').textContent='Сохранено'
@@ -79,6 +81,7 @@ async function persist(sync=false){
 }
 function hero(name,subtitle){
  return `<header class="hero"><div class="brand"><img src="icon-180.png" alt="">Листок</div>
+ ${Store.protectedMode()?iBtn('lock','lock','Заблокировать','gear lockNow'):''}
  ${iBtn('settings','settings','Настройки','gear')}
  <h1>${esc(name)}</h1><p>${esc(subtitle)}</p></header>`
 }
@@ -97,7 +100,7 @@ function order(list){
 function filter(list){
  const low=s=>s.toLowerCase().replaceAll('ё','е')
  const tokens=low(query.trim()).split(/\s+/)
- return list.filter(n=>{const str=low(plain(n)+' '+folderPath(n.folder)+' '+n.date);return tokens.every(t=>str.includes(t))})
+ return list.filter(n=>{const str=low(plain(n)+' '+n.files.map(f=>f.name).join(' ')+' '+folderPath(n.folder)+' '+n.date);return tokens.every(t=>str.includes(t))})
 }
 function noteCard(n){
  const f=folder(n.folder),txt=n.title.trim()?n.body:n.body.trim().split('\n').slice(1).join(' ')
@@ -105,7 +108,7 @@ function noteCard(n){
  const list=n.checks.filter(c=>c.text.trim())
  const checks=list.length?'<div class="previewChecks">'+list.slice(0,2).map(c=>'<div class="'+(c.done?'struck':'')+'"><i>'+(c.done?icon('check',12):'')+'</i><span>'+esc(c.text)+'</span></div>').join('')+'</div>':''
  return button(to+':'+n.id,`<div class="noteTitle"><b>${esc(title(n))}</b>${n.pinned?icon('pin',19,true):''}</div>
- ${txt.trim()?'<p>'+esc(txt.trim())+'</p>':''}${checks}
+ ${txt.trim()?'<p>'+esc(txt.trim())+'</p>':''}${checks}${Photos.preview(n)}${Attachments.preview(n)}${Voice.preview(n)}
  <div class="meta">${f?'<span class="tag" style="'+colors(f.color)+'">'+icon('folder',15)+'<em>'+esc(f.name)+'</em></span>':''}
  ${n.date?'<span class="dated">'+icon(native&&n.remind?'bell':'calendar',16)+esc(when(n.date)+(n.time?' · '+n.time:''))+'</span>':'<time>'+esc(when(day(new Date(n.deleted||n.updated))))+'</time>'}
  ${list.length?'<span>'+icon('list',15)+list.filter(c=>c.done).length+'/'+list.length+'</span>':''}</div>`,'noteCard')
@@ -124,7 +127,7 @@ function foldersRow(){
 function results(){
  const all=active(),matched=order(filter(all))
  if(query.trim())return matched.length?sec('Найдено · '+matched.length)+cards(matched):blank('search','Совпадений нет','clear','Сбросить поиск')
- if(!all.length)return quick()+foldersRow()
+ if(!all.length)return quick()+foldersRow()+(!Store.protectedMode()?button('protect',icon('lock',18)+'Защитить заметки паролем','install'):'')
  const pins=matched.filter(n=>n.pinned),other=matched.filter(n=>!n.pinned)
  const section=(name,items)=>items.length?sec(name)+cards(items):''
  return section('Закреплённые',pins)+section(sort==='title'?'По алфавиту':sort==='date'?'По дате':pins.length?'Остальные':'Недавние',other)
@@ -172,7 +175,10 @@ function calendar(){
  ${button('new',icon('plus',20)+'Заметка на '+nice(picked),'light wide')}</div>`
 }
 function render(y=0){
- document.documentElement.classList.toggle('large',db.large)
+ if(!ready)return
+ Voice.reset()
+ Attachments.reset()
+ applyFont()
  document.body.classList.toggle('editing',!!draft)
  tabs()
  if(draft)editor()
@@ -213,6 +219,7 @@ function editor(){
  <div id="warning"></div>
  <textarea rows="2" id="body" placeholder="Текст заметки…" aria-label="Текст заметки" maxlength="1000000">${esc(draft.body)}</textarea>
  <div id="items">${checklist()}</div>
+ ${Attachments.editor(draft)}
  <div class="entryTools">${button('addItem',icon('list',21)+(draft.checks.length?'Ещё пункт':'Добавить список'),'link')}${button('alarm',icon('bell',20)+'Напомнить','link')}</div>
  ${!native&&draft.date&&draft.time?button('toCalendar',icon('calendar',19)+'Добавить в календарь','light wide'):''}
  </article>`
@@ -224,7 +231,7 @@ function start(noteId='',mode=''){
  wasAt=window.scrollY
  const n=noteId?find(noteId):null
  if(noteId&&(!n||n.deleted))return toast('Этой заметки больше нет.')
- original=n?JSON.parse(JSON.stringify(n)):null
+ original=n?{...n,checks:n.checks.map(c=>({...c})),photos:n.photos.slice(),files:n.files.slice(),voices:n.voices.slice()}:null
  draft=n||Listok.note(tab==='folders'?current:'',tab==='dates'?picked:'')
  if(mode==='newList')draft.checks.push({text:'',done:false})
  render()
@@ -232,7 +239,7 @@ function start(noteId='',mode=''){
  if(mode==='newFolderNote')return chooseFolder()
  if(!noteId)$(mode==='body'?'#body':mode==='newList'?'.itemText':'#title').focus()
 }
-const filled=n=>!!(n.title.trim()||n.body.trim()||n.checks.some(c=>c.text.trim()))
+const filled=n=>!!(n.title.trim()||n.body.trim()||n.checks.some(c=>c.text.trim())||n.photos.length||n.files.length||n.voices.length)
 function saveDraft(sync=false){
  if(!draft)return
  const existing=find(draft.id)
@@ -247,6 +254,11 @@ function saveDraft(sync=false){
  }
 }
 function done(){
+ if(Photos.busy()||Attachments.busy())return toast('Подождите, пока добавятся вложения.')
+ if(Voice.busy()){
+  const before=draft
+  return Voice.stop().then(()=>{if(ready&&!Guard.busy()&&draft===before&&!Voice.busy())done()})
+ }
  dismiss()
  const n=draft
  if(!n)return
@@ -337,7 +349,9 @@ async function applyDate(){
  }
  if($('#alarmName')?.value.trim())draft.title=$('#alarmName').value.trim()
  if(alarm&&native){
+  const before=draft
   try{permission=await Store.send('permission',{request:true})}catch{permission='denied'}
+  if(!ready||draft!==before)return
   if(permission!=='granted')return complain('Разрешите «Листку» уведомления в настройках iPhone или отключите «Напомнить», чтобы сохранить только дату.')
  }
  Object.assign(draft,{date,time,remind:native&&alarm})
@@ -347,6 +361,7 @@ async function applyDate(){
 function externalCalendar(){
  if(!draft.time||!draft.date)return dateSheet(true)
  modal('Напоминание на iPhone',
+ (Store.protectedMode()?msg('Для конфиденциальности в календарь или напоминание попадут только дата, время и слово «Листок».'):'')+
  '<p class="appointment">'+esc(title(draft))+'<br><b>'+esc(nice(draft.date))+' · '+esc(draft.time)+'</b></p>'+
  msg('Дата сохранена в «Листке». Чтобы получить уведомление, выберите «Напоминания» в меню «Поделиться», задайте дату и время и нажмите «Добавить».')+
  (navigator.share?button('reminderShare',icon('share',20)+'В «Напоминания»','primary wide'):'')+
@@ -355,11 +370,14 @@ function externalCalendar(){
 }
 function settings(){
  const trash=db.notes.filter(n=>n.deleted).length
- modal('Настройки',box(row('large','type','Крупный шрифт','<i class="toggle '+(db.large?'yes':'')+'"></i>')+row('trash','trash','Корзина','<small>'+trash+'</small>'+icon('right',17)))+
+ const usage=(Listok.mediaSize(db)*.75/1048576).toFixed(1).replace('.',',')
+ modal('Настройки',fontControls()+box(Guard.status()+row('trash','trash','Корзина','<small>'+trash+'</small>'+icon('right',17)))+
+ '<div class="usage"><span>Вложения</span><strong>'+usage+' из 30 МБ</strong></div><progress max="'+Listok.mediaLimit+'" value="'+Listok.mediaSize(db)+'" aria-label="Место для вложений"></progress>'+
+ msg('Лимит общий для всех заметок, включая корзину. На один файл доступно до 16 МБ.')+
  sec('Резервная копия')+box(row('export','export','Сохранить копию')+row('import','undo','Восстановить из файла'))+
- msg('Заметки хранятся на этом устройстве. Сохраняйте копию в «Файлы» перед удалением приложения, очисткой данных или сменой телефона.')+
+ msg((Store.protectedMode()?'Копия с вложениями зашифрована. Для восстановления нужен пароль. ':'В копии будут все записи и фото без шифрования. ')+'Сохраните её в «Файлы» перед удалением приложения или сменой телефона.')+
  (!native?box(row('install','phone','Как установить на iPhone'))+msg('Для уведомлений подтвердите событие в календаре или создайте напоминание через меню «Поделиться».'):msg('iPhone хранит 64 ближайших уведомления. Открывайте «Листок», чтобы обновлять очередь.'))+
- '<p class="about">Листок · 1.0</p>')
+ '<p class="about">Листок · 2.0</p>')
 }
 function install(){
  modal('На экран «Домой»','<ol><li>Откройте ссылку в Safari на iPhone.</li><li>Нажмите «Поделиться» '+icon('share',18)+', затем «На экран Домой».</li><li>Включите «Открыть как веб-приложение», если есть такой пункт, и нажмите «Добавить».</li></ol>'+msg('Начните записывать с новой иконки. Данные вкладки Safari и приложения могут храниться отдельно. Уже сделали записи? Перенесите их через резервную копию в настройках.')+button('close','Понятно','primary wide'))
@@ -368,40 +386,62 @@ const confirmBox=(name,question,action,ok)=>modal(name,'<p>'+esc(question)+'</p>
 function trashAction(k){
  const n=find(k)
  if(!n?.deleted)return
- modal('Удалённая заметка','<p class="preview">'+esc(plain(n).slice(0,1000))+'</p>'+button('undelete:'+k,'Восстановить','primary wide')+button('purge:'+k,'Удалить навсегда','quiet danger wide'))
+ modal('Удалённая заметка','<p class="preview">'+esc(plain(n).slice(0,1000))+'</p>'+Photos.preview(n)+Attachments.preview(n)+Voice.preview(n)+button('undelete:'+k,'Восстановить','primary wide')+button('purge:'+k,'Удалить навсегда','quiet danger wide'))
+}
+function confirmImport(restored,imported){
+ if(!imported&&Listok.needsProtection(restored))return complain('Копия с документами и голосовыми записями должна быть зашифрована.')
+ dialogState={restored,imported}
+ const info=Store.protectedMode()?'Останется текущий пароль «Листка».':imported?'Для входа понадобится пароль копии.':''
+ confirmBox('Восстановить копию?','В файле '+amount(restored.notes.filter(n=>!n.deleted).length)+'. Нынешние папки, заметки и корзина будут заменены. Сначала сохраните их копию. '+info,'replace','Заменить текущие записи')
 }
 async function importing(file){
- if(!file)return
+ const before=db
+ $('#restore').value=''
+ if(!file||!ready)return
  try{
-  if(file.size>32*1024*1024)throw Error('Размер файла превышает 32 МБ.')
+  if(file.size>64*1024*1024)throw Error('Размер файла превышает 64 МБ.')
   const raw=await file.text()
-  const restored=Listok.validate(JSON.parse(raw))
-  dialogState={restored}
-  confirmBox('Восстановить копию?','В файле '+amount(restored.notes.filter(n=>!n.deleted).length)+'. Нынешние папки, заметки и корзина будут заменены. Сначала сохраните их копию.','replace','Заменить текущие записи')
- }catch(e){complain(e instanceof SyntaxError?'Не удалось прочитать файл JSON.':e.message||'Не удалось открыть файл.')}
+  if(!ready||Guard.busy()||db!==before||!sheet.open||!$('[data-action="import"]'))return
+  const obj=JSON.parse(raw)
+  if(Vault.encrypted(obj)){
+   Vault.check(obj)
+   dialogState={backup:obj}
+   return modal('Копия зашифрована',msg('Введите пароль «Листка», который действовал при сохранении копии.')+
+    '<label>Пароль копии<input id="password" type="password" maxlength="256" autocomplete="off"></label>'+
+    button('secure:backup','Открыть копию','primary wide'))
+  }
+  if(obj?.format!==undefined)throw Error('Неизвестный формат копии.')
+  confirmImport(Listok.validate(obj))
+ }catch(e){if(ready)complain(e instanceof SyntaxError?'Не удалось прочитать файл JSON.':e.message||'Не удалось открыть файл.')}
 }
 
 async function action(str){
  const [a,k]=str.split(':')
+ if(draft&&(Voice.busy()||Attachments.busy()||Photos.busy())&&!['done','lock','addItem','toggle','removeItem','pin'].includes(a)){
+  return toast(Voice.busy()?'Сначала завершите запись.':'Подождите, пока загрузятся вложения.')
+ }
  switch(a){
+  case 'fileAdd':return Attachments.pick()
+  case 'fileMenu':return Attachments.menu(k)
+  case 'fileAsk':return Attachments.ask(k)
+  case 'fileRemove':return Attachments.remove(k)
+  case 'fileExport':return Attachments.exportFile(k)
   case 'tab':return go(k)
   case 'sort':return modal('Порядок заметок',box([['updated','Сначала недавние'],['title','По алфавиту'],['date','По назначенной дате']].map(([key,label])=>row('order:'+key,key==='date'?'calendar':key==='updated'?'clock':'type',label,sort===key?icon('check'):'')).join('')))
   case 'order':sort=k;dismiss();render();return
   case 'clear':query='';return render()
   case 'settings':return settings()
   case 'install':return install()
-  case 'large':db.large=!db.large;persist();render(window.scrollY);return settings()
+  case 'smaller':case 'larger':return changeFont(db.fontSize+(a==='larger'?1:-1))
+  case 'font':return modal('Размер текста',fontControls()+button('close','Готово','primary wide'))
+  case 'protect':return Guard.protect()
+  case 'newPass':case 'unprotect':case 'bioSetup':return Guard.request(a)
+  case 'secure':return Guard.secure(k)
+  case 'lock':return Guard.lock()
   case 'close':return dismiss()
   case 'import':$('#restore').value='';$('#restore').click();return
   case 'export':return Store.backup(db)
-  case 'replace':{
-   if(!dialogState.restored)return
-   const old=db
-   db=dialogState.restored
-   if(await persist(true)){dialogState={};go('home');toast('Заметки восстановлены')}
-   else{db=old;complain('Не удалось восстановить записи. Исходные данные сохранены.')}
-   return
-  }
+  case 'replace':return Guard.secure('replace')
   case 'folder':return go('folders',k)
   case 'up':return go('folders',folder(current)?.parent||'')
   case 'folderMenu':return modal('Действия с папкой',box(row('addFolder','folderPlus','Новая подпапка')+row('editFolder','note','Изменить или переместить')+row('deleteFolder','trash','Удалить папку','','danger')))
@@ -425,7 +465,7 @@ async function action(str){
   case 'new':case 'body':case 'newList':case 'newDate':case 'newFolderNote':return start('',a)
   case 'edit':return start(k)
   case 'done':return done()
-  case 'actions':return modal('Действия с заметкой',box(row('chooseFolder','folder','Переместить в папку')+row('setDate','calendar','Дата и время')+row('share','share',navigator.share||native?'Поделиться':'Скопировать текст')+row('delete','trash','В корзину','','danger')))
+  case 'actions':return modal('Действия с заметкой',box(row('chooseFolder','folder','Переместить в папку')+row('setDate','calendar','Дата и время')+row('font','type','Размер шрифта')+(plain(draft).trim()?row('share','share',navigator.share||native?'Поделиться текстом':'Скопировать текст'):'')+(Store.protectedMode()?row('lock','lock','Заблокировать'):'')+row('delete','trash','В корзину','','danger')))
   case 'pin':{
    draft.pinned=!draft.pinned;saveDraft()
    const pin=$('[data-action="pin"]')
@@ -444,13 +484,13 @@ async function action(str){
   case 'toCalendar':return externalCalendar()
   case 'ics':{
    if(!filled(draft))return complain('Добавьте текст заметки перед экспортом.')
-   const event=Listok.ics({...draft,title:title(draft)})
+   const event=Listok.ics(Store.protectedMode()?{...draft,title:'Листок',body:'',checks:[]}:{...draft,title:title(draft)})
    return Store.file(new Blob([event],{type:'text/calendar'}),'Листок-'+draft.date+'.ics')
   }
   case 'share':case 'reminderShare':{
    if(!filled(draft))return complain('Впишите текст заметки.')
-   const text=a==='share'?plain(draft):title(draft)+' · '+nice(draft.date,{day:'numeric',month:'long',year:'numeric'})+' в '+draft.time
-   const result=await Store.share(text);dismiss();if(result==='copied')toast('Текст скопирован');return
+   const text=a==='share'?plain(draft):(Store.protectedMode()?'Листок':title(draft))+' · '+nice(draft.date,{day:'numeric',month:'long',year:'numeric'})+' в '+draft.time
+   const before=draft,result=await Store.share(text);if(!ready||draft!==before)return;dismiss();if(result==='copied')toast('Текст скопирован');return
   }
   case 'delete':
    if(!find(draft.id))return done()
@@ -464,13 +504,19 @@ async function action(str){
 }
 document.addEventListener('click',e=>{
  const target=e.target.closest('button[data-action]')
- if(!target||target.disabled||!ready)return
+ if(!target||target.disabled||Guard.busy())return
+ if(!ready){
+  if(['unlock','bioUnlock'].includes(target.dataset.action))Guard.enter(target.dataset.action==='bioUnlock')
+  return
+ }
  action(target.dataset.action).catch(err=>{
   if(err.name!=='AbortError')complain('Не удалось выполнить действие. Повторите попытку.')
  })
 })
 document.addEventListener('input',e=>{
+ if(!ready||Guard.busy())return
  const node=e.target
+ if(node.id==='fontSize')return changeFont(+node.value)
  if(node.id==='query'){
   query=node.value;$('#results').innerHTML=results();return
  }
@@ -480,8 +526,16 @@ document.addEventListener('input',e=>{
  resize(node);saveDraft()
 })
 document.addEventListener('keydown',e=>{
- if(e.isComposing)return
- if(e.key==='Escape'&&!sheet.open&&draft){e.preventDefault();done()}
+ if(e.isComposing||Guard.busy())return
+ if(e.key==='Enter'&&e.target.type==='password'){
+  e.preventDefault()
+  if(!ready)return Guard.enter(false)
+  const fields=[...sheet.querySelectorAll('input[type=password]')]
+  const next=fields[fields.indexOf(e.target)+1]
+  return next?next.focus():sheet.querySelector('[data-action^="secure:"]')?.click()
+ }
+ if(!ready)return
+ if(e.key==='Escape'&&!sheet.open&&draft&&!$('#photoViewer[open]')){e.preventDefault();done()}
  if(e.key!=='Enter'||e.shiftKey)return
  const node=e.target
  if(node.id==='name'){e.preventDefault();saveFolder()}
@@ -489,7 +543,7 @@ document.addEventListener('keydown',e=>{
  if(node.hasAttribute('data-item')){e.preventDefault();addCheck(+node.dataset.item+1)}
 })
 $('#restore').addEventListener('change',e=>importing(e.target.files[0]))
-sheet.addEventListener('click',e=>{if(e.target===sheet){const r=sheet.getBoundingClientRect();if(e.clientY<r.top||e.clientX<r.left||e.clientX>r.right)dismiss()}})
+sheet.addEventListener('click',e=>{if(!Guard.busy()&&e.target===sheet){const r=sheet.getBoundingClientRect();if(e.clientY<r.top||e.clientX<r.left||e.clientX>r.right)dismiss()}})
 sheet.addEventListener('change',e=>{
  if(e.target.id==='alarm'&&e.target.checked&&!$('#theTime').value){
   const soon=new Date(Date.now()+3600000)
@@ -497,32 +551,40 @@ sheet.addEventListener('change',e=>{
   else $('#theTime').value='09:00'
  }
 })
-document.addEventListener('visibilitychange',()=>{
- if(!ready)return
- if(document.hidden&&unsaved)persist()
- if(!document.hidden){schedule();if(!draft&&!sheet.open&&!query)render(window.scrollY)}
-})
+const mediaHooks={getDraft:()=>draft,getDB:()=>db,changed:()=>saveDraft(),toast,fits:Attachments.fits,ensure:Attachments.ensure}
+Photos.bind({...mediaHooks,toolbar:true,canAdd:()=>!Voice.busy()&&!Attachments.busy()&&!Guard.busy()})
+Voice.bind({...mediaHooks,canRecord:()=>ready&&!!draft&&!Guard.busy()&&!Photos.busy()&&!Attachments.busy()&&!document.hidden})
+Attachments.bind()
+Guard.bind()
 window.openListokNote=key=>{
  if(!key)return
- if(!ready){arrived=key;return}
+ if(!ready||Guard.busy()||Photos.busy()||Attachments.busy()||Voice.busy()){arrived=key;return}
  if(draft)done()
  const n=find(key);if(!n||n.deleted)return
  go('home');start(key)
 }
+function finishBoot(){
+ ready=true
+ render()
+ Guard.touch()
+ if(Store.recovery())failure('Часть записей пока не сохранена. Сохраните копию перед выходом.')
+ schedule()
+ if(arrived)setTimeout(()=>{if(ready&&!Guard.busy()){const key=arrived;arrived='';window.openListokNote(key)}},0)
+}
 async function boot(){
+ if(!native&&'serviceWorker' in navigator&&location.protocol!=='file:'){
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>{})
+ }
  try{
   db=await Store.read()
-  ready=true
-  render()
+  if(!db)Guard.screen()
+  else finishBoot()
  }catch{
   main.innerHTML='<div class="page"><h2>Записи не открылись</h2><p>Проверьте доступ к памяти и перезапустите приложение. Данные не перезаписаны.</p></div>'
   return
  }
  if(native){
-  try{const key=await Store.send('ready');window.openListokNote(key||arrived)}catch{}
-  schedule()
- }else if('serviceWorker' in navigator&&location.protocol!=='file:'){
-  navigator.serviceWorker.register('./sw.js').catch(()=>{})
+  try{const key=await Store.send('ready');window.openListokNote(key)}catch{}
  }
 }
 boot()

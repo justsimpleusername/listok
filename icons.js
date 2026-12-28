@@ -1,6 +1,11 @@
 'use strict'
 const icon=(()=>{
  const paths={
+  attachment:'M9 12l6-6a4 4 0 0 1 5.7 5.6l-8 8a6 6 0 0 1-8.5-8.5l8-8M8 13l-1 1a2 2 0 0 0 2.8 2.9l7-7',
+  document:'M5 2h10l5 5v15H4V2h1ZM14 2v6h6M8 13h8M8 17h6',
+  lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14q2 0 2 2v7q0 2-2 2H5q-2 0-2-2v-7q0-2 2-2ZM12 14v3',
+  face:'M3 8V5q0-2 2-2h3M16 3h3q2 0 2 2v3M3 16v3q0 2 2 2h3M16 21h3q2 0 2-2v-3M8 9v1M16 9v1M12 9v4h-1M8.5 15.5q3.5 3 7 0',
+  shield:'M12 2q4 3 9 3v6q-1 7-9 11Q4 18 3 11V5Q8 5 12 2ZM8 12l2.5 2.5L16 9',
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
   note:'M15 3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-4M18 3l3 3M10 11l9-9 3 3-9 9-4 1z',
   notes:'M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3ZM7 8H17M7 12H17M7 16H13',

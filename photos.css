@@ -1,0 +1,80 @@
+.photoEditor { margin-top: 12px }
+.photoAdd {
+  padding: 8px 14px;
+  color: var(--primary);
+  background: #edf4ed;
+  border-radius: 15px;
+}
+.photoAdd:disabled { opacity: .7 }
+.photoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill,minmax(min(88px,29%),1fr));
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.photoGrid button, .photoStrip span {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #edf4ed;
+  color: var(--primary);
+}
+.photoGrid img, .photoStrip img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.photoStrip { display: flex; gap: 6px; margin-top: 10px }
+.photoStrip span {
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  width: min(21%, 55px);
+  font-size: .79rem;
+  font-weight: 600;
+}
+body.photoOpen { overflow: hidden }
+#photoViewer {
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100%;
+  background: #11221e;
+  color: white;
+  padding: calc(8px + var(--safe)) max(12px,env(safe-area-inset-right,0px))
+           calc(10px + var(--foot)) max(12px,env(safe-area-inset-left,0px));
+  border-radius: 0;
+}
+#photoViewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(100px,1fr) auto;
+  gap: 10px;
+}
+#photoViewer::backdrop { background: #11221e }
+.photoStage {
+  overflow: auto;
+  min-width: 0;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+.photoStage img { display: block; width: 100%; height: 100%; object-fit: contain }
+.photoStage.enlarged img { width: 220%; height: 220%; max-width: none }
+.photoBar, .photoConfirm {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  font-size: .92rem;
+}
+.photoBar:first-child { justify-content: space-between }
+#photoViewer button { min-width: 46px; border-radius: 24px; background: #ffffff19; padding: 10px }
+#photoViewer button:focus-visible { outline-color: #b7ebcb }
+#photoViewer [data-photo="zoom"] { min-width: min(8.5rem,51vw); color: #d3f0db }
+.photoConfirm { flex-wrap: wrap }
+.photoConfirm p { flex: 0 0 100%; text-align: center; font-weight: 600 }
+.photoConfirm button { flex: 0 1 9rem }
+#photoViewer [data-photo="remove"] { background: #ffdad2; color: #792d1f }

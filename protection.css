@@ -1,0 +1,76 @@
+/* Reading size is independent of the upper bound on navigation and controls. */
+:root{--reading-size:17px}
+#body,.itemText,.sample,.noteCard p,.previewChecks,.preview{font-size:var(--reading-size)}
+.noteTitle b{font-size:calc(var(--reading-size) * 1.12)}
+#title{font-size:clamp(28px,calc(var(--reading-size) * 1.65),40px)}
+.fontBox{
+ background:white;border:1px solid var(--line);border-radius:21px;
+ padding:15px 16px 8px;margin-bottom:14px;box-shadow:var(--shadow)
+}
+.fontHeading,.fontSlider,.safeInfo,.gateCard h2{display:flex;align-items:center;gap:12px}
+.fontHeading{font-weight:550}
+.fontHeading svg,.positive,.safeInfo,.gateCard h2 svg{color:var(--primary)!important}
+.fontBox output{
+ margin-left:auto;border-radius:10px;padding:3px 10px;font-size:.9rem;font-weight:650;
+ color:var(--primary);background:#e8f3e8;font-variant-numeric:tabular-nums
+}
+.sample{line-height:1.35;margin:12px 0 6px}
+.fontSlider{margin-inline:-8px;gap:8px}
+.fontSlider button{font-size:16px}
+.fontSlider button:last-child{font-size:26px}
+#sheet input#fontSize{
+ flex:1;height:44px;background:transparent;accent-color:var(--primary);
+ cursor:pointer;padding:0;border:0;margin:0;appearance:auto;-webkit-appearance:auto
+}
+#sheet .row span{white-space:normal}
+#sheet .row{gap:10px}
+#sheet .row .toggle{flex-shrink:0}
+#sheet button:disabled{opacity:.55}
+.safeInfo{background:#e6f1e6;border-radius:17px;padding:16px;margin-bottom:8px}
+.lockNow{right:calc(var(--pad) + 52px)}
+#frame:has(.gate){padding-bottom:0}
+.gate{
+ display:flex;flex-direction:column;align-items:center;justify-content:center;
+ min-height:100vh;min-height:100dvh;padding:calc(30px + var(--safe)) var(--pad) calc(48px + var(--foot));
+ isolation:isolate;position:relative
+}
+.gate:before{
+ content:"";position:absolute;inset:0;z-index:-1;
+ background:url(lake.webp) right center / cover no-repeat;
+ top:calc(50% - 260px);height:360px;
+ mask-image:linear-gradient(transparent,#000 38%,#000 65%,transparent);
+ -webkit-mask-image:linear-gradient(transparent,#000 38%,#000 65%,transparent)
+}
+.gateHead{display:flex;flex-direction:column;align-items:center;gap:16px}
+.gateHead img{width:78px;border-radius:22px;box-shadow:0 10px 24px #19433222}
+.gateHead h1{margin:0 0 26px;font-size:2.5rem;text-shadow:0 0 7px #fff,0 1px 24px #fff}
+.gateCard{
+ background:#fffffffa;border:1px solid #e6eae2;border-radius:25px;padding:23px;
+ width:min(100%,400px);box-shadow:0 10px 45px #14312613
+}
+.gateCard h2{margin:0 0 8px;font-size:1.23rem;letter-spacing:-.4px}
+.gateCard label{display:block;font-size:.9rem;font-weight:550;margin-top:18px}
+.gateCard input{
+ width:100%;margin-top:7px;display:block;font-weight:450;border-radius:14px;padding:12px;
+ border:1px solid #dde5da;background:var(--base);font-size:1rem
+}
+.gateCard .error{margin:12px 0 0}
+.gateCard .primary,.gateCard .light{min-height:52px}
+#sheet[aria-busy=true] .primary,.gateCard[aria-busy=true] button{opacity:.62}
+body.covered>*{visibility:hidden!important;pointer-events:none!important}
+body.covered dialog::backdrop{background:var(--base)}
+body.covered:before{
+ content:"Листок";position:fixed;inset:0;z-index:999;
+ background:var(--base);font:600 36px Georgia,serif;color:#143d34;
+ display:grid;place-items:center
+}
+@media(max-width:375px){
+ .search input{font-size:16px}
+ #sheet .row{gap:8px}
+ #sheet .row span{font-size:min(1rem,17px)}
+ .gateCard{padding:18px}
+ .fontBox{padding-inline:13px}
+ .fontHeading{gap:8px}
+ .entryTools .link{font-size:min(.92rem,16px)}
+}
+@media(max-height:520px){.gateHead{display:none}.gate{padding-block:20px}}

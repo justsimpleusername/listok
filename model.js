@@ -15,13 +15,13 @@
   }
 
   function empty() {
-    return {version:1, folders:[], notes:[], large:false}
+    return {version:1, folders:[], notes:[], large:false, fontSize:17}
   }
 
   function note(folder = '', date = '') {
     const now = Date.now()
     return {id:id(), title:'', body:'', folder, date, time:'', remind:false, pinned:false,
-      created:now, updated:now, deleted:0, checks:[]}
+      created:now, updated:now, deleted:0, checks:[], photos:[], files:[], voices:[]}
   }
 
   function validDay(date) {
@@ -40,6 +40,15 @@
   function assert(ok,error) {
     if (!ok) throw new Error(error)
   }
+
+  const mediaLimit = 40 * 1024 * 1024
+  const needsProtection = db => db.notes.some(n => n.files?.length || n.voices?.length)
+  function noteSize(n) {
+    return (n.photos || []).reduce((s,p)=>s+p.length,0) +
+      (n.files || []).reduce((s,f)=>s+f.data.length,0) +
+      (n.voices || []).reduce((s,v)=>s+v.data.length,0)
+  }
+  const mediaSize = db => db.notes.reduce((s,n)=>s+noteSize(n),0)
 
   // Construct a clean document before any imported content can replace the diary.
   function validate(db) {
@@ -75,6 +84,9 @@
       for (const visited of seen) rooted.add(visited)
     }
 
+    const fontSize = db.fontSize === undefined ? (db.large ? 20 : 17) : db.fontSize
+    assert(Number.isInteger(fontSize) && fontSize >= 16 && fontSize <= 26, 'В копии повреждён размер шрифта.')
+    let photoSize = 0, used = 0
     const notes = db.notes.map((n,i) => {
       const error = 'Не удалось прочитать заметку № ' + (i+1) + '.'
       assert(object(n) && text(n.title,2000) && text(n.body,1000000) &&
@@ -89,10 +101,27 @@
         assert(object(item) && text(item.text,10000) && flag(item.done), error)
         return {text:item.text,done:item.done}
       })
+      const sources = n.photos === undefined ? [] : n.photos
+      assert(Array.isArray(sources) && sources.length <= 64, error)
+      const photos = sources.map(src => {
+        assert(text(src,921600) && (src.length - 23) % 4 === 0 &&
+          /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(src), error)
+        photoSize += src.length
+        assert(photoSize <= 18874368, 'В копии больше 18 МБ фотографий.')
+        return src
+      })
+      const documents = n.files === undefined ? [] : n.files
+      const recordings = n.voices === undefined ? [] : n.voices
+      assert(Array.isArray(documents) && documents.length<=64 &&
+        Array.isArray(recordings) && recordings.length<=32, error)
+      const files = documents.map(f => FileTypes.validate(f))
+      const voices = recordings.map(v => Voice.validate(v))
+      used += noteSize({files,voices,photos})
+      assert(used <= mediaLimit, 'Объём вложений в копии превышает 30 МБ.')
       return {id:n.id, title:n.title, body:n.body, folder:n.folder, date:n.date, time:n.time,
-        remind:n.remind, pinned:n.pinned, created:n.created, updated:n.updated, deleted:n.deleted, checks}
+        remind:n.remind, pinned:n.pinned, created:n.created, updated:n.updated, deleted:n.deleted, checks, photos, files, voices}
     })
-    return {version:1,folders,notes,large:db.large}
+    return {version:1,folders,notes,large:fontSize>=20,fontSize}
   }
 
   function path(db,key) {
@@ -192,7 +221,7 @@
     ].map(fold).join('\r\n')
   }
 
-  const api = {id,day,empty,note,validate,path,descendants,removeFolder,reminders,ics}
+  const api = {id,day,empty,note,validate,needsProtection,noteSize,mediaSize,mediaLimit,path,descendants,removeFolder,reminders,ics}
   root.Listok = api
   if (typeof module !== 'undefined') module.exports = api
 })(globalThis)

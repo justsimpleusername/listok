@@ -1,9 +1,14 @@
-const version='listok-shell-1'
+const version='listok-shell-2'
 const root=new URL('./',self.location.href).href
-const files=['','index.html','model.js','store.js','icons.js','app.js','style.css','app.webmanifest','lake.webp','icon-192.png','icon-180.png','icon-512.png']
+const files=['','index.html','model.js','passkey.js','vault.js','store.js','photos.js','photos.css','filetypes.js','voice.js','voice.css','attachments.js','attachments.css','protection.js','protection.css','icons.js','app.js','style.css','app.webmanifest','lake.webp','icon-192.png','icon-180.png','icon-512.png']
 self.addEventListener('install',e=>e.waitUntil((async()=>{
  const store=await caches.open(version)
  await store.addAll(files.map(name=>new Request(root+name,{cache:'reload'})))
+ // A stale CDN response must not replace a complete offline installation with a mixed build.
+ for(const path of ['', 'index.html']){
+  const page=await store.match(root+path)
+  if(!page||!(await page.text()).includes('name="listok-build" content="2"'))throw Error('Incomplete release')
+ }
  await self.skipWaiting()
 })()))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
