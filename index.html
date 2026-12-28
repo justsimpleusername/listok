@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f7f8f2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Листок">
+<meta name="description" content="Заметки, списки дел и календарь. Записи хранятся на вашем устройстве.">
+<meta name="robots" content="noindex,nofollow">
+<title>Листок · Заметки</title>
+<link rel="manifest" href="./app.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="icon" href="./icon-192.png">
+<link rel="stylesheet" href="./style.css">
+<script defer src="./model.js"></script>
+<script defer src="./store.js"></script>
+<script defer src="./icons.js"></script>
+<script defer src="./app.js"></script>
+</head>
+<body>
+<div id="frame"><main id="main"><div class="splash"><img src="icon-180.png" alt="">Листок</div></main><nav id="nav" aria-label="Основные разделы" hidden></nav></div>
+<dialog id="sheet" aria-labelledby="modalName"></dialog>
+<div id="status" role="status" hidden></div>
+<div id="failure" role="alert" hidden></div>
+<input type="file" id="restore" accept=".json,application/json" hidden>
+</body></html>
