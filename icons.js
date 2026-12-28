@@ -1,6 +1,8 @@
 'use strict'
 const icon=(()=>{
  const paths={
+  image:'M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2ZM3 17l5-5 3 3 5-6 5 5M8 7h.25',
+  wave:'M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4',
   attachment:'M9 12l6-6a4 4 0 0 1 5.7 5.6l-8 8a6 6 0 0 1-8.5-8.5l8-8M8 13l-1 1a2 2 0 0 0 2.8 2.9l7-7',
   document:'M5 2h10l5 5v15H4V2h1ZM14 2v6h6M8 13h8M8 17h6',
   lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14q2 0 2 2v7q0 2-2 2H5q-2 0-2-2v-7q0-2 2-2ZM12 14v3',

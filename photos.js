@@ -1,23 +1,112 @@
 'use strict'
 
 const Photos = (() => {
-  const maxPhoto = 900 * 1024, maxTotal = 18 * 1024 * 1024, maxCount = 64
-  const jpeg = src => typeof src === 'string' && src.length <= maxPhoto &&
+  const jpeg = src => typeof src === 'string' &&
     (src.length - 23) % 4 === 0 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(src)
   const list = note => note?.photos || []
-  const size = note => list(note).reduce((sum, src) => sum + src.length, 0)
+  const reference = meta => typeof meta?.ref === 'string' &&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(meta.ref) &&
+    Number.isSafeInteger(meta.bytes) && meta.bytes >= 5
   const imageIcon = '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3.5 18 5-5 3 3 5-6 4.5 5"/></svg>'
   let app, picker, pickerTimeout, job, viewer, index = 0
 
-  function thumbnail(src) {
-    return jpeg(src) ? '<img loading="lazy" decoding="async" alt="" src="' + src + '">' : imageIcon
+  const targets = new Map(), queue = new Set()
+  let observer, reads = 0
+
+  async function checkBlob(blob) {
+    if (blob instanceof Blob && blob.type === 'image/jpeg' && blob.size >= 5) {
+      const header = new Uint8Array(await blob.slice(0,3).arrayBuffer())
+      const tail = new Uint8Array(await blob.slice(-2).arrayBuffer())
+      if (header[0] === 255 && header[1] === 216 && header[2] === 255 && tail[0] === 255 && tail[1] === 217) return blob
+    }
+    throw Error('Фотография повреждена или её формат не поддерживается.')
+  }
+
+  function picture(src, alt = '') {
+    if (reference(src)) return '<img decoding="async" alt="' + alt + '" data-picture="' + src.ref + '">'
+    if (jpeg(src)) return '<img loading="lazy" decoding="async" alt="' + alt + '" src="' + src + '">'
+    return imageIcon
+  }
+  function releaseImage(img, item) {
+    queue.delete(img)
+    item.pending = null
+    img.onerror = null
+    if (item.url) {
+      img.removeAttribute('src')
+      URL.revokeObjectURL(item.url)
+      item.url = null
+    }
+  }
+  async function load(img,item) {
+    const task = item.pending = {}
+    const active = () => item.pending === task && img.isConnected && targets.get(img) === item
+    function fail() {
+      if (!active()) return
+      releaseImage(img,item)
+      img.alt = 'Не удалось открыть фото'
+    }
+    try {
+      const blob = await Store.mediaBlob(item.meta,'photo')
+      if (!active()) return
+      if (blob.size !== item.meta.bytes) return fail()
+      await checkBlob(blob)
+      if (!active()) return
+      img.onerror = fail
+      img.src = item.url = URL.createObjectURL(blob)
+    } catch { fail() }
+  }
+  function drain() {
+    while (reads < 3 && queue.size) {
+      const img = queue.values().next().value
+      queue.delete(img)
+      const item = targets.get(img)
+      if (!item || item.pending || !img.isConnected) continue
+      reads++
+      load(img,item).finally(() => { reads--; drain() })
+    }
+  }
+  function prune() {
+    for (const [img,item] of targets) if (!img.isConnected) {
+      observer?.unobserve(img)
+      releaseImage(img,item)
+      targets.delete(img)
+    }
+  }
+  function mount() {
+    prune()
+    const images = Array.from(document.querySelectorAll('img[data-picture]')).filter(img=>!targets.has(img))
+    if (!app || !images.length) return
+    if (!observer && globalThis.IntersectionObserver) {
+      observer = new IntersectionObserver(entries => {
+        for (const {target,isIntersecting} of entries) {
+          const item = targets.get(target)
+          if (!item) continue
+          if (isIntersecting) queue.add(target)
+          else releaseImage(target,item)
+        }
+        drain()
+      },{rootMargin:'250px 0px'})
+    }
+    // Only the random attachment ref goes into the DOM. Keep its key in the notebook.
+    const byId = new Map()
+    for (const note of [...(app.getDB()?.notes || []),app.getDraft()]) {
+      for (const photo of list(note)) if (reference(photo)) byId.set(photo.ref,photo)
+    }
+    for (const img of images) {
+      const meta = byId.get(img.dataset.picture)
+      if (!meta) continue
+      targets.set(img,{meta})
+      if (observer) observer.observe(img)
+      else queue.add(img)
+    }
+    drain()
   }
 
   function preview(note) {
     const photos = list(note)
     if (!photos.length) return ''
     return '<span class="photoStrip" role="img" aria-label="Фото в заметке — ' + photos.length + '">' +
-      photos.slice(0, 3).map(src => '<span>' + thumbnail(src) + '</span>').join('') +
+      photos.slice(0, 3).map(src => '<span>' + picture(src) + '</span>').join('') +
       (photos.length > 3 ? '<span>+' + (photos.length - 3) + '</span>' : '') + '</span>'
   }
 
@@ -26,7 +115,7 @@ const Photos = (() => {
     return '<section class="photoEditor" aria-label="Фотографии">' +
       (photos.length ? '<div class="photoGrid">' + photos.map((src,i) =>
         '<button type="button" data-photo="show" data-index="' + i + '" aria-label="Открыть фото ' +
-        (i + 1) + ' из ' + photos.length + '">' + thumbnail(src) + '</button>').join('') + '</div>' : '') +
+        (i + 1) + ' из ' + photos.length + '">' + picture(src) + '</button>').join('') + '</div>' : '') +
       '<input id="photoFiles" hidden type="file" accept="image/*" multiple>' +
       (app?.toolbar ? '' : addButton()) + '</section>'
   }
@@ -44,13 +133,13 @@ const Photos = (() => {
       if (area) area.outerHTML = editor(note)
       const action = document.querySelector('.mediaTools .photoAdd')
       if (action) action.outerHTML = addButton()
+      mount()
     }
   }
 
   // Decode one file at a time. Only the new JPEG, without the original metadata, is saved.
   async function convert(file, signal) {
-    if (!/^image\/(jpeg|png|gif|webp|heic|heif|avif|bmp|tiff)$/i.test(file.type) ||
-        file.size > 40 * 1024 * 1024) return null
+    if (!/^image\/(jpeg|png|gif|webp|heic|heif|avif|bmp|tiff)$/i.test(file.type)) return null
     const image = new Image(), canvas = document.createElement('canvas')
     const url = URL.createObjectURL(file)
     let timer
@@ -66,25 +155,20 @@ const Photos = (() => {
       const longest = Math.max(image.naturalWidth, image.naturalHeight)
       if (!longest) return null
       const ctx = canvas.getContext('2d')
-      for (let edge = Math.min(1600, longest); edge >= 1; edge = Math.floor(edge * .75)) {
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * edge / longest))
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * edge / longest))
-        ctx.fillStyle = '#fff'
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
-        ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
-        for (const quality of [.86, .7]) {
-          const src = canvas.toDataURL('image/jpeg', quality)
-          if (jpeg(src)) return src
-        }
-        if (edge < 500) break
-      }
+      const scale = Math.min(1,1600 / longest)
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.86))
+      return await checkBlob(blob)
     } finally {
       clearTimeout(timer)
       signal.removeEventListener('abort', release)
       release()
       canvas.width = canvas.height = 0
     }
-    return null
   }
 
   function finishPicking() {
@@ -96,42 +180,33 @@ const Photos = (() => {
     const files = Array.from(input.files)
     input.value = ''
     finishPicking()
-    const id = app.getDraft()?.id
-    if (!id || !files.length || job) return
+    const note = app.getDraft()
+    if (!note || !files.length || job || (app.canAdd && !app.canAdd())) return
     const work = job = new AbortController()
-    let message = '', added = 0
+    const active = () => job === work && !work.signal.aborted && app.getDraft() === note
+    let message = ''
     refresh()
     try {
       for (const file of files) {
-        if (list(app.getDraft()).length >= maxCount) {
-          message = 'В одной заметке можно сохранить до 64 фото.'
-          break
-        }
-        const src = await convert(file, work.signal).catch(() => null)
-        if (work.signal.aborted || app.getDraft()?.id !== id) return
-        if (!src) {
-          message = 'Не все фото удалось открыть. Попробуйте JPEG или PNG до 40 МБ.'
+        const blob = await convert(file, work.signal).catch(() => null)
+        if (!active()) return
+        if (!blob) {
+          message = 'Не все фото удалось открыть. Попробуйте JPEG или PNG.'
           continue
         }
-        const note = app.getDraft()
-        const used = app.getDB().notes.reduce((sum,n) => n.id === id ? sum : sum + size(n), size(note))
-        if (used + src.length > maxTotal) {
-          message = 'Лимит фото во всех заметках — 18 МБ. Удалите лишние фото или очистите корзину.'
-          break
-        }
-        if (app.fits && !app.fits(src.length)) {
-          message = 'Лимит вложений — 30 МБ на все заметки, включая корзину.'
-          break
-        }
+        const photo = await Store.addMedia('photo',blob,{},active)
+        if (!active()) return
+        if (!reference(photo) || photo.bytes !== blob.size) throw Error('Не удалось сохранить фото.')
         note.photos ||= []
-        note.photos.push(src)
-        added++
+        note.photos.push(photo)
+        app.changed()
       }
+    } catch (e) {
+      message = e.name === 'Error' && e.message ? e.message : 'Не удалось сохранить фото. Проверьте свободное место.'
     } finally {
       if (job === work) {
         job = null
         refresh()
-        if (added && app.getDraft()?.id === id) app.changed()
         if (message) app.toast(message)
       }
     }
@@ -141,6 +216,7 @@ const Photos = (() => {
     if (!viewer) return
     viewer.close()
     viewer.remove()
+    prune()
     viewer = null
     document.body.classList.remove('photoOpen')
   }
@@ -172,13 +248,13 @@ const Photos = (() => {
     viewer.innerHTML = '<div class="photoBar">' + button('close', 'Закрыть', 'x') +
       '<span role="status">' + (i + 1) + ' из ' + photos.length + '</span>' +
       button('ask', 'Удалить фото', 'trash') + '</div>' +
-      '<div class="photoStage">' + (jpeg(photos[i]) ? '<img alt="Фото ' + (i + 1) +
-        '" src="' + photos[i] + '">' : 'Фото повреждено') + '</div>' +
+      '<div class="photoStage">' + picture(photos[i],'Фото ' + (i + 1)) + '</div>' +
       (confirm ? '<div class="photoConfirm"><p>Удалить фото из заметки?</p>' + button('cancel', 'Отмена') +
         button('remove', 'Удалить') + '</div>' :
         '<div class="photoBar">' + (photos.length > 1 ? button('prev', 'Предыдущее фото', 'back') : '') +
         button('zoom', 'Увеличить') + (photos.length > 1 ? button('next', 'Следующее фото', 'right') : '') + '</div>')
     if (!viewer.open) viewer.showModal()
+    mount()
     viewer.querySelector(confirm ? '[data-photo="cancel"]' : '[data-photo="close"]').focus()
   }
 
@@ -244,8 +320,13 @@ const Photos = (() => {
     if (picker) picker.value = ''
     finishPicking()
     close()
+    observer?.disconnect()
+    observer = null
+    for (const [img,item] of targets) releaseImage(img,item)
+    targets.clear()
+    queue.clear()
     document.querySelectorAll('.photoEditor, .photoStrip').forEach(el => el.remove())
   }
 
-  return {editor, preview, bind, reset, button:addButton, busy: () => !!(picker || job)}
+  return {editor, preview, bind, reset, mount, checkBlob, button:addButton, busy: () => !!(picker || job)}
 })()

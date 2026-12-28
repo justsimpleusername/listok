@@ -3,7 +3,6 @@
 // Local attachment policy. Signatures detect mismatches, they do not certify a
 // document as harmless. Never render attachments as active content in the app.
 const FileTypes = (() => {
-  const maxBytes = 16 * 1024 * 1024
   const extensions = 'pdf docx xlsx pptx odt ods odp txt rtf csv jpg jpeg png webp heic heif tif tiff'.split(' ')
   const accept = extensions.map(ext => '.' + ext).join(',')
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -40,7 +39,6 @@ const FileTypes = (() => {
 
   function checkBase64(data) {
     if (typeof data !== 'string' || !data) throw new Error('Нет данных файла.')
-    if (size(data) > maxBytes) throw new Error('Размер файла не должен превышать 16 МБ.')
     const pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
     if (data.length % 4 || /[^A-Za-z0-9+/=]/.test(data) ||
         data.indexOf('=') !== (pad ? data.length - pad : -1) ||
@@ -49,7 +47,7 @@ const FileTypes = (() => {
     }
   }
 
-  // Decode just the requested byte range, even for a 16 MiB file.
+  // Decode just the requested byte range of a legacy base64 attachment.
   function read(data, offset, length) {
     const start = Math.floor(offset / 3) * 4
     const end = Math.ceil((offset + length) / 3) * 4
@@ -58,30 +56,42 @@ const FileTypes = (() => {
 
   const u16 = (s,i) => s.charCodeAt(i) + s.charCodeAt(i + 1) * 256
   const u32 = (s,i) => u16(s,i) + u16(s,i + 2) * 65536
+  const u64 = (s,i) => u32(s,i) + u32(s,i + 4) * 4294967296
   const office = {docx:'word/document.xml', xlsx:'xl/workbook.xml', pptx:'ppt/presentation.xml'}
   const odf = {odt:'text', ods:'spreadsheet', odp:'presentation'}
 
   // Only inspect ZIP metadata. Do not inflate or extract any archive members.
-  function officePackage(data, ext, head) {
+  function* officePackage(length, ext, head) {
     if (!head.startsWith('PK\x03\x04') || head.length < 30) return false
     const mime = odf[ext] ? 'application/vnd.oasis.opendocument.' + odf[ext] : ''
     if (mime && (u16(head, 8) !== 0 || u16(head, 26) !== 8 || head.slice(30, 38) !== 'mimetype' ||
         !head.startsWith(mime, 38 + u16(head, 28)))) return false
-    const length = size(data)
-    const start = Math.max(0, length - 65557) // 22-byte end record and optional ZIP comment
-    const tail = read(data, start, length - start)
+    const start = Math.max(0, length - 65577) // ZIP64 locator, end record and optional ZIP comment
+    const tail = yield [start, length - start]
     const end = tail.lastIndexOf('PK\x05\x06')
     if (end < 0 || end + 22 + u16(tail, end + 20) !== tail.length || u32(tail,end + 4) !== 0) return false
     let pos = u32(tail, end + 16)
-    const limit = start + end
-    if (pos + u32(tail, end + 12) !== limit) return false
-    const count = u16(tail, end + 10)
+    let limit = start + end
+    let directorySize = u32(tail, end + 12), count = u16(tail, end + 10)
+    if (end >= 20 && tail.startsWith('PK\x06\x07', end - 20)) {
+      if (u32(tail, end - 16) !== 0 || u32(tail, end - 4) !== 1) return false
+      limit = u64(tail, end - 12)
+      if (!Number.isSafeInteger(limit) || limit > start + end - 76) return false
+      const record = yield [limit, 56]
+      if (!record.startsWith('PK\x06\x06') || u64(record, 4) !== start + end - 32 - limit ||
+          u32(record, 16) !== 0 || u32(record, 20) !== 0) return false
+      count = u64(record, 32)
+      if (count !== u64(record, 24)) return false
+      directorySize = u64(record, 40)
+      pos = u64(record, 48)
+    }
+    if (directorySize !== limit - pos || count > directorySize / 46) return false
     let manifest = false, document = false, block = '', origin = 0
     for (let i = 0; i < count; ++i) {
       if (pos + 46 > limit) return false
       if (pos - origin + 128 > block.length) {
         origin = pos
-        block = read(data, pos, Math.min(65536, limit - pos))
+        block = yield [pos, Math.min(65536, limit - pos)]
       }
       const p = pos - origin
       if (!block.startsWith('PK\x01\x02', p)) return false
@@ -102,18 +112,18 @@ const FileTypes = (() => {
     return pos === limit && manifest && document
   }
 
-  function plainText(data, head) {
+  function* plainText(length, head) {
     if (/^(?:\xff\xd8\xff|\x89PNG|RIFF....WEBP)/.test(head)) return false
     const utf16 = head.startsWith('\xff\xfe') || head.startsWith('\xfe\xff')
     const decoder = utf16 ? new TextDecoder(head[0] === '\xff' ? 'utf-16le' : 'utf-16be', {fatal:true}) : null
     let prefix = '', first = true
-    for (let off = 0; off < data.length; off += 65536) {
-      const chunk = atob(data.slice(off, off + 65536))
+    for (let off = 0; off < length; off += 49152) {
+      const chunk = yield [off, Math.min(49152, length - off)]
       let text = chunk
       if (decoder) {
         const bytes = new Uint8Array(chunk.length)
         for (let i = 0; i < chunk.length; i++) bytes[i] = chunk.charCodeAt(i)
-        try { text = decoder.decode(bytes, {stream:off + 65536 < data.length}) }
+        try { text = decoder.decode(bytes, {stream:off + 49152 < length}) }
         catch { return false }
       } else if (off === 0 && text.startsWith('\xef\xbb\xbf')) text = text.slice(3)
       if (/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text)) return false
@@ -129,8 +139,10 @@ const FileTypes = (() => {
     return true
   }
 
-  function matches(ext, data) {
-    const head = read(data, 0, 512)
+  // One validator for both representations. Yield [offset, byte count] so
+  // callers can read only the required slices from a Blob or an old backup.
+  function* matches(ext, length) {
+    const head = yield [0, Math.min(512, length)]
     switch (ext) {
       case 'pdf': return /^%PDF-[12]\.\d/.test(head)
       case 'jpg': case 'jpeg': return head.startsWith('\xff\xd8\xff')
@@ -141,21 +153,58 @@ const FileTypes = (() => {
       case 'tif': case 'tiff':
         return /^(?:II(?:\*\0|\+\0\x08\0)|MM(?:\0\*|\0\+\0\x08))/.test(head)
       case 'rtf': return /^\{\\rtf\d/.test(head)
-      case 'txt': case 'csv': return plainText(data, head)
-      default: return officePackage(data, ext, head)
+      case 'txt': case 'csv': return yield* plainText(length, head)
+      default: return yield* officePackage(length, ext, head)
     }
+  }
+
+  function extension(filename) {
+    if (name(filename) !== filename) throw new Error('Небезопасное имя вложения.')
+    return filename.split('.')[1]
+  }
+
+  function checked(ok) {
+    if (!ok) throw new Error('Содержимое файла не соответствует его расширению.')
+    return true
   }
 
   function validate(file) {
     if (!file || typeof file !== 'object' || Array.isArray(file)) throw new Error('Неверные данные вложения.')
     const {name: filename, data} = file
-    if (name(filename) !== filename) throw new Error('Небезопасное имя вложения.')
+    const ext = extension(filename)
     checkBase64(data)
-    if (!matches(filename.split('.')[1], data)) throw new Error('Содержимое файла не соответствует его расширению.')
+    const check = matches(ext, size(data))
+    let step = check.next()
+    while (!step.done) step = check.next(read(data, ...step.value))
+    checked(step.value)
     return {name: filename, data}
   }
 
-  return Object.freeze({name, validate, accept, size, maxBytes})
+  async function checkFile(file, filename = name(file?.name), active = () => true) {
+    if (!Number.isSafeInteger(file?.size) || file.size < 1 || typeof file.slice !== 'function') {
+      throw new Error('Пустой или недоступный файл.')
+    }
+    const check = matches(extension(filename), file.size)
+    let step = check.next()
+    while (!step.done) {
+      if (!active()) throw new Error('Проверка файла отменена.')
+      const [offset, length] = step.value
+      let bytes
+      try {
+        bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer())
+      } catch {
+        throw new Error('Не удалось прочитать файл.')
+      }
+      if (bytes.length !== length) throw new Error('Файл прочитан не полностью.')
+      if (!active()) throw new Error('Проверка файла отменена.')
+      let raw = ''
+      for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192))
+      step = check.next(raw)
+    }
+    return checked(step.value)
+  }
+
+  return Object.freeze({name, validate, checkFile, accept, size})
 })()
 
 if (typeof module !== 'undefined') module.exports = FileTypes

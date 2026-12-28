@@ -23,13 +23,9 @@
 .fileEntry i{width:42px;height:46px;background:#fff;color:var(--primary);border-radius:11px;display:grid;place-items:center}
 .fileInfo{display:flex;align-items:center;gap:12px;color:var(--primary)}
 .fileCount{display:flex;gap:5px;align-items:center;color:var(--primary);margin-top:10px;font-size:.86rem}
-.usage{margin:21px 0 4px;display:flex;align-items:center;justify-content:space-between;font-size:.9rem}
-.usage strong{font-size:.85rem;color:var(--primary)}
-progress{width:100%;height:8px;display:block;border:0;border-radius:9px;overflow:hidden;margin:10px 0 6px;accent-color:var(--primary)}
-progress::-webkit-progress-bar{background:#dde6de}
-progress::-webkit-progress-value{background:var(--primary);border-radius:9px}
 @media(max-width:365px){
  .mediaTools{gap:5px}
  .mediaTools .link{gap:4px;padding-inline:3px;font-size:15px}
  .mediaTools svg{width:19px}
 }
+#transfer{font-size:.92rem;color:var(--primary);padding:12px;background:#e6f1e6;border-radius:12px;margin-bottom:12px}

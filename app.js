@@ -45,9 +45,9 @@ function complain(text){
  if(!sheet.open)return toast(text)
  const el=$('#sheet .error');el.hidden=false;el.textContent=text;el.scrollIntoView({block:'nearest'})
 }
-function dismiss(){Guard.clear();sheet.close();sheet.replaceChildren();document.body.classList.remove('overlay')}
+function dismiss(){Guard.clear();Store.cancelTransfer();sheet.close();sheet.replaceChildren();Photos.mount();document.body.classList.remove('overlay')}
 sheet.addEventListener('cancel',e=>{if(Guard.busy())e.preventDefault()})
-sheet.addEventListener('close',()=>{if(!sheet.open){Guard.clear();sheet.replaceChildren();document.body.classList.remove('overlay')}})
+sheet.addEventListener('close',()=>{if(!sheet.open){Guard.clear();Store.cancelTransfer();sheet.replaceChildren();Photos.mount();document.body.classList.remove('overlay')}})
 function notice(){
  if(!native||!draft?.remind||!$('#warning'))return
  $('#warning').textContent=permission==='denied'?'Уведомления отключены в настройках iPhone.':''
@@ -177,6 +177,7 @@ function calendar(){
 function render(y=0){
  if(!ready)return
  Voice.reset()
+ Photos.reset()
  Attachments.reset()
  applyFont()
  document.body.classList.toggle('editing',!!draft)
@@ -189,6 +190,7 @@ function render(y=0){
   const trashed=db.notes.filter(n=>n.deleted).sort((a,b)=>b.deleted-a.deleted)
   main.innerHTML='<header class="smallHead">'+iBtn('up','back','К папкам')+'<b>Корзина</b><i></i></header><div class="page">'+(trashed.length?msg('Нажмите на заметку, чтобы восстановить её или удалить навсегда.')+cards(trashed):blank('trash','Корзина пуста'))+'</div>'
  }
+ Photos.mount()
  window.scrollTo(0,y)
 }
 function go(t,k=''){
@@ -265,8 +267,9 @@ function done(){
  n.checks=n.checks.filter(c=>c.text.trim())
  if(find(n.id)){
   if(!filled(n)){
-   if(original){
-    Object.assign(n,original,{deleted:Date.now()})
+   // Do not resurrect references to attachments the user already removed.
+   if(original&&(original.title.trim()||original.body.trim()||original.checks.some(c=>c.text.trim()))){
+    Object.assign(n,original,{photos:[],voices:[],files:[],deleted:Date.now()})
     toast('Пустая запись удалена. Исходная заметка в корзине.')
    }else db.notes=db.notes.filter(old=>old.id!==n.id)
   }
@@ -274,7 +277,7 @@ function done(){
  }
  if(tab==='folders'&&filled(n)&&n.folder!==current){current=n.folder;wasAt=0}
  if(tab==='dates'&&filled(n)){if(n.date)picked=n.date;else tab='home'}
- draft=null
+ draft=null;original=null
  render(wasAt)
 }
 function updateChecks(focus=-1){
@@ -368,16 +371,39 @@ function externalCalendar(){
  msg('Или откройте файл события в календаре, проверьте время оповещения и подтвердите добавление. Изменения в «Листке» туда не переносятся.')+
  button('ics',icon('calendar',20)+'Сохранить событие .ics','light wide')+button('close','Закрыть','quiet wide'))
 }
+function displayBytes(count){
+ const units=['Б','КБ','МБ','ГБ','ТБ','ПБ']
+ let i=0
+ while(count>=1024&&i<units.length-1){count/=1024;i++}
+ return count.toLocaleString('ru-RU',{maximumFractionDigits:i===0?0:1})+' '+units[i]
+}
 function settings(){
+ Store.cancelTransfer();dialogState={}
  const trash=db.notes.filter(n=>n.deleted).length
- const usage=(Listok.mediaSize(db)*.75/1048576).toFixed(1).replace('.',',')
  modal('Настройки',fontControls()+box(Guard.status()+row('trash','trash','Корзина','<small>'+trash+'</small>'+icon('right',17)))+
- '<div class="usage"><span>Вложения</span><strong>'+usage+' из 30 МБ</strong></div><progress max="'+Listok.mediaLimit+'" value="'+Listok.mediaSize(db)+'" aria-label="Место для вложений"></progress>'+
- msg('Лимит общий для всех заметок, включая корзину. На один файл доступно до 16 МБ.')+
+ Space.card()+
  sec('Резервная копия')+box(row('export','export','Сохранить копию')+row('import','undo','Восстановить из файла'))+
  msg((Store.protectedMode()?'Копия с вложениями зашифрована. Для восстановления нужен пароль. ':'В копии будут все записи и фото без шифрования. ')+'Сохраните её в «Файлы» перед удалением приложения или сменой телефона.')+
  (!native?box(row('install','phone','Как установить на iPhone'))+msg('Для уведомлений подтвердите событие в календаре или создайте напоминание через меню «Поделиться».'):msg('iPhone хранит 64 ближайших уведомления. Открывайте «Листок», чтобы обновлять очередь.'))+
- '<p class="about">Листок · 2.0</p>')
+ '<p class="about">Листок · 3.0</p>')
+ Space.refreshEstimate()
+}
+function showTransfer(title,bytes,total){
+ if(!sheet.open)return
+ let el=$('#transfer')
+ if(!title){el?.remove();return}
+ if(!el){
+  el=document.createElement('p');el.id='transfer';el.setAttribute('role','status')
+  sheet.querySelector('.modalBody').prepend(el)
+  el.scrollIntoView({block:'nearest'})
+ }
+ el.textContent=title+' · '+(total?Math.floor(bytes/total*100)+' %':displayBytes(bytes))
+}
+async function shareOutput(operation,backup){
+ const result=await operation
+ if(result==='ready'&&ready&&sheet.open)modal(backup?'Копия готова':'Файл готов',
+  msg(backup?'Выберите «Сохранить в Файлы» в меню iPhone.':'Отдельная копия файла не защищена паролем «Листка».')+
+  button('shareReady',icon('share',21)+'Сохранить в «Файлы»','primary wide'))
 }
 function install(){
  modal('На экран «Домой»','<ol><li>Откройте ссылку в Safari на iPhone.</li><li>Нажмите «Поделиться» '+icon('share',18)+', затем «На экран Домой».</li><li>Включите «Открыть как веб-приложение», если есть такой пункт, и нажмите «Добавить».</li></ol>'+msg('Начните записывать с новой иконки. Данные вкладки Safari и приложения могут храниться отдельно. Уже сделали записи? Перенесите их через резервную копию в настройках.')+button('close','Понятно','primary wide'))
@@ -387,10 +413,12 @@ function trashAction(k){
  const n=find(k)
  if(!n?.deleted)return
  modal('Удалённая заметка','<p class="preview">'+esc(plain(n).slice(0,1000))+'</p>'+Photos.preview(n)+Attachments.preview(n)+Voice.preview(n)+button('undelete:'+k,'Восстановить','primary wide')+button('purge:'+k,'Удалить навсегда','quiet danger wide'))
+ Photos.mount()
 }
-function confirmImport(restored,imported){
+function confirmImport(restored,imported,archive=null){
+ MediaBank.checkArchive(restored,archive)
  if(!imported&&Listok.needsProtection(restored))return complain('Копия с документами и голосовыми записями должна быть зашифрована.')
- dialogState={restored,imported}
+ dialogState={restored,imported,archive}
  const info=Store.protectedMode()?'Останется текущий пароль «Листка».':imported?'Для входа понадобится пароль копии.':''
  confirmBox('Восстановить копию?','В файле '+amount(restored.notes.filter(n=>!n.deleted).length)+'. Нынешние папки, заметки и корзина будут заменены. Сначала сохраните их копию. '+info,'replace','Заменить текущие записи')
 }
@@ -399,24 +427,23 @@ async function importing(file){
  $('#restore').value=''
  if(!file||!ready)return
  try{
-  if(file.size>64*1024*1024)throw Error('Размер файла превышает 64 МБ.')
-  const raw=await file.text()
+  const {obj,archive}=await MediaBank.header(file)
   if(!ready||Guard.busy()||db!==before||!sheet.open||!$('[data-action="import"]'))return
-  const obj=JSON.parse(raw)
   if(Vault.encrypted(obj)){
    Vault.check(obj)
-   dialogState={backup:obj}
+   dialogState={backup:obj,archive}
    return modal('Копия зашифрована',msg('Введите пароль «Листка», который действовал при сохранении копии.')+
     '<label>Пароль копии<input id="password" type="password" maxlength="256" autocomplete="off"></label>'+
     button('secure:backup','Открыть копию','primary wide'))
   }
   if(obj?.format!==undefined)throw Error('Неизвестный формат копии.')
-  confirmImport(Listok.validate(obj))
+  confirmImport(Listok.validate(obj),null,archive)
  }catch(e){if(ready)complain(e instanceof SyntaxError?'Не удалось прочитать файл JSON.':e.message||'Не удалось открыть файл.')}
 }
 
 async function action(str){
  const [a,k]=str.split(':')
+ if(a.startsWith('storage'))return Space.action(a,k)
  if(draft&&(Voice.busy()||Attachments.busy()||Photos.busy())&&!['done','lock','addItem','toggle','removeItem','pin'].includes(a)){
   return toast(Voice.busy()?'Сначала завершите запись.':'Подождите, пока загрузятся вложения.')
  }
@@ -425,7 +452,8 @@ async function action(str){
   case 'fileMenu':return Attachments.menu(k)
   case 'fileAsk':return Attachments.ask(k)
   case 'fileRemove':return Attachments.remove(k)
-  case 'fileExport':return Attachments.exportFile(k)
+  case 'fileExport':return shareOutput(Attachments.exportFile(k),false)
+  case 'shareReady':return Store.finishShare()
   case 'tab':return go(k)
   case 'sort':return modal('Порядок заметок',box([['updated','Сначала недавние'],['title','По алфавиту'],['date','По назначенной дате']].map(([key,label])=>row('order:'+key,key==='date'?'calendar':key==='updated'?'clock':'type',label,sort===key?icon('check'):'')).join('')))
   case 'order':sort=k;dismiss();render();return
@@ -440,7 +468,7 @@ async function action(str){
   case 'lock':return Guard.lock()
   case 'close':return dismiss()
   case 'import':$('#restore').value='';$('#restore').click();return
-  case 'export':return Store.backup(db)
+  case 'export':return shareOutput(Store.backup(db),true)
   case 'replace':return Guard.secure('replace')
   case 'folder':return go('folders',k)
   case 'up':return go('folders',folder(current)?.parent||'')
@@ -510,15 +538,16 @@ document.addEventListener('click',e=>{
   return
  }
  action(target.dataset.action).catch(err=>{
-  if(err.name!=='AbortError')complain('Не удалось выполнить действие. Повторите попытку.')
+  if(ready&&err.name!=='AbortError')complain(/^[А-ЯЁ]/.test(err.message)?err.message:'Не удалось выполнить действие. Проверьте свободное место и повторите попытку.')
  })
 })
 document.addEventListener('input',e=>{
  if(!ready||Guard.busy())return
  const node=e.target
+ if(node.id==='storageQuery')return Space.search(node.value)
  if(node.id==='fontSize')return changeFont(+node.value)
  if(node.id==='query'){
-  query=node.value;$('#results').innerHTML=results();return
+  query=node.value;$('#results').innerHTML=results();Photos.mount();return
  }
  if(!draft||node.tagName!=='TEXTAREA')return
  if(node.hasAttribute('data-item'))draft.checks[+node.dataset.item].text=node.value
@@ -551,10 +580,23 @@ sheet.addEventListener('change',e=>{
   else $('#theTime').value='09:00'
  }
 })
-const mediaHooks={getDraft:()=>draft,getDB:()=>db,changed:()=>saveDraft(),toast,fits:Attachments.fits,ensure:Attachments.ensure}
+function mediaChanged(){
+ if(!draft||!ready)return
+ // Removing the final attachment of an otherwise empty note must also be
+ // durable if the user locks the app without tapping Done.
+ if(!filled(draft)&&find(draft.id)){
+  db.notes=db.notes.filter(n=>n!==draft)
+  original=null
+  persist(true)
+  return
+ }
+ saveDraft()
+}
+const mediaHooks={getDraft:()=>draft,getDB:()=>db,changed:mediaChanged,toast,ensure:Attachments.ensure}
 Photos.bind({...mediaHooks,toolbar:true,canAdd:()=>!Voice.busy()&&!Attachments.busy()&&!Guard.busy()})
 Voice.bind({...mediaHooks,canRecord:()=>ready&&!!draft&&!Guard.busy()&&!Photos.busy()&&!Attachments.busy()&&!document.hidden})
 Attachments.bind()
+Store.progressTo(showTransfer)
 Guard.bind()
 window.openListokNote=key=>{
  if(!key)return

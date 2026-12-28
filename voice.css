@@ -23,6 +23,19 @@
 }
 .voiceTrack button, .voiceRecording button { border-radius: 50%; min-width: 44px; flex-shrink: 0 }
 .voiceTrack [data-voice="play"] { background: var(--primary); color: white }
+.voiceTrack [data-voice="play"][aria-busy="true"] svg { display: none }
+.voiceTrack [data-voice="play"][aria-busy="true"]::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  border: 2px solid #ffffff66;
+  border-top-color: white;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voiceTrack [data-voice="play"][aria-busy="true"]::before { animation: voiceLoading .75s linear infinite }
+  @keyframes voiceLoading { to { transform: rotate(360deg) } }
+}
 .voiceTrack [data-voice="ask"] { color: #536b62 }
 .voiceSeek { flex: 1; min-width: 0; text-align: center }
 .voiceSeek input {

@@ -57,7 +57,7 @@ const Vault=(()=>{
   const {pass,bio,key}=session
   const clear=encoder.encode(JSON.stringify(db))
   try{
-   if(clear.length>48*1024*1024-16)throw Error('Размер данных превышает 48 МБ.')
+   if(clear.length>48*1024*1024-16)throw Error('Текст и сведения о записях превышают 48 МБ без учёта самих вложений.')
    return {format:tag,version:1,pass,bio,payload:await seal(key,clear,'notebook')}
   }
   finally{clear.fill(0)}
@@ -79,7 +79,7 @@ const Vault=(()=>{
    const key=await aes(raw)
    const clear=await open(key,o.payload,'notebook')
    try{
-    const db=Listok.validate(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(clear)))
+    const db=Listok.validate(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(clear)),true)
     const {salt,iv,data}=o.pass
     return {db,session:{key,pass:{salt,iv,data},bio:validBio(o.bio)?o.bio:undefined}}
    }finally{clear.fill(0)}
@@ -108,5 +108,5 @@ const Vault=(()=>{
   }catch(e){await remove(bio);throw e}
   finally{secret?.fill(0);raw.fill(0)}
  }
- return Object.freeze({available,encrypted,check,validBio,create,pack,verify,unlock,enroll,remove})
+ return Object.freeze({available,encrypted,check,validBio,create,pack,verify,unlock,enroll,remove,encode:enc,decode:dec})
 })()

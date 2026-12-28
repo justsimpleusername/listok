@@ -1,31 +1,48 @@
 'use strict'
 
 const Voice = (() => {
-  const maxBytes = 8 * 1024 * 1024, maxSeconds = 600, maxCount = 32
-  const b64Length = bytes => Math.ceil(bytes / 3) * 4
+  const maxSeconds = 600
   const list = note => note?.voices || []
-  const noSpace = 'Не хватает места для записи. Удалите лишние вложения или очистите корзину.'
   const failed = 'Не удалось сохранить голосовое сообщение. Попробуйте ещё раз.'
   const formats = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus']
   let app, job, player, confirming = -1
 
-  function validate(value) {
-    const invalid = () => { throw Error('Голосовое сообщение повреждено или его формат не поддерживается.') }
-    if (!value || typeof value.mime !== 'string' || value.mime.length > 80) invalid()
-    const {seconds, data} = value
-    const mime = value.mime.trim().toLowerCase().replace(/;\s*codecs="([^"]+)"$/, ';codecs=$1').replace(/;\s+codecs=/, ';codecs=')
-    if (![...formats, 'audio/webm', 'audio/ogg'].includes(mime) ||
-        !Number.isInteger(seconds) || seconds < 1 || seconds > maxSeconds ||
-        typeof data !== 'string' || data.length < 24 || data.length > b64Length(maxBytes) ||
-        data.length % 4 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) invalid()
-    const bytes = data.length * .75 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
-    if (bytes > maxBytes) invalid()
-    const header = atob(data.slice(0, 512))
+  const invalid = () => { throw Error('Голосовое сообщение повреждено или его формат не поддерживается.') }
+  function canonical(type) {
+    if (typeof type !== 'string' || type.length > 80) invalid()
+    const mime = type.trim().toLowerCase().replace(/;\s*codecs="([^"]+)"$/, ';codecs=$1').replace(/;\s+codecs=/, ';codecs=')
+    if (![...formats,'audio/webm','audio/ogg'].includes(mime)) invalid()
+    return mime
+  }
+  function checkHeader(header,mime) {
     const ok = mime.startsWith('audio/mp4') ? header.slice(4,8) === 'ftyp' :
       mime.startsWith('audio/webm') ? header.startsWith('\x1a\x45\xdf\xa3') && header.includes('webm') :
       header.startsWith('OggS') && header.includes('OpusHead')
     if (!ok) invalid()
-    return {mime, data, seconds}
+  }
+  async function checkBlob(blob,mime) {
+    if (!(blob instanceof Blob) || blob.size < 16 || canonical(blob.type).split(';')[0] !== canonical(mime).split(';')[0]) invalid()
+    checkHeader(String.fromCharCode(...new Uint8Array(await blob.slice(0,384).arrayBuffer())),canonical(mime))
+    return blob
+  }
+  function validate(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
+    const {seconds, data, ref, bytes} = value
+    const mime = canonical(value.mime)
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > maxSeconds) invalid()
+    if (ref !== undefined) {
+      if (data !== undefined || typeof ref !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(ref) ||
+          !Number.isSafeInteger(bytes) || bytes < 16) invalid()
+      const clean = {ref,bytes,mime,seconds}
+      if (value.k !== undefined) {
+        if (typeof value.k !== 'string' || !/^[a-zA-Z0-9+/]{43}=$/.test(value.k)) invalid()
+        clean.k = value.k
+      }
+      return clean
+    }
+    if (typeof data !== 'string' || data.length < 24 || data.length % 4 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) invalid()
+    checkHeader(atob(data.slice(0,512)),mime)
+    return {mime,data,seconds}
   }
 
   const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
@@ -97,12 +114,6 @@ const Voice = (() => {
     if (redraw) refresh()
     if (message) app.toast(message)
   }
-  function encode(bytes) {
-    if (bytes.toBase64) return bytes.toBase64()
-    let data = ''
-    for (let i=0; i<bytes.length; i+=24576) data += btoa(String.fromCharCode(...bytes.subarray(i,i+24576)))
-    return data
-  }
   function decode(data) {
     if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data)
     // Keep peak memory low on older iPhones when playing long recordings.
@@ -122,17 +133,16 @@ const Voice = (() => {
     clearTimeout(work.deadline)
     refresh()
     try {
-      if (!work.size || work.size > maxBytes) return end(work, work.size ? 'Размер записи превысил 8 МБ.' : failed)
-      const bytes = new Uint8Array(await new Blob(work.parts).arrayBuffer())
-      try {
-        if (work !== job || app.getDraft() !== work.note) return
-        if (!app.fits(b64Length(bytes.length))) return end(work, noSpace)
-        const clip = validate({mime:work.mime, data:encode(bytes), seconds:work.seconds})
-        work.note.voices ||= []
-        work.note.voices.push(clip)
-        app.changed()
-      } finally { bytes.fill(0) }
-    } catch { return end(work, failed) }
+      const active = () => work === job && app.getDraft() === work.note
+      const mime = canonical(work.mime)
+      const blob = await checkBlob(new Blob(work.parts,{type:mime}),mime)
+      if (!active()) return
+      const clip = await Store.addMedia('voice',blob,{mime,seconds:work.seconds},active)
+      if (!active()) return
+      work.note.voices ||= []
+      work.note.voices.push(validate(clip))
+      app.changed()
+    } catch (e) { return end(work, e.name === 'Error' ? e.message || failed : failed) }
     finally { end(work) }
   }
   function stop() {
@@ -163,13 +173,11 @@ const Voice = (() => {
   async function start() {
     const note = app.getDraft()
     if (!note || job || document.hidden || !app.canRecord() || !app.ensure()) return
-    if (list(note).length >= maxCount) return app.toast('В одной заметке можно сохранить до 32 голосовых сообщений.')
     const mimeType = format()
     if (!mimeType) return app.toast('Запись недоступна. Откройте «Листок» через HTTPS в Safari или Chrome.')
-    if (!app.fits(4096)) return app.toast(noSpace)
     closePlayer()
     confirming = -1
-    const work = job = {note, phase:'request', parts:[], size:0, mime:mimeType}
+    const work = job = {note, phase:'request', parts:[], mime:mimeType}
     work.done = new Promise(resolve => { work.resolve = resolve })
     refresh()
     try {
@@ -183,11 +191,8 @@ const Voice = (() => {
       const rec = work.rec = new MediaRecorder(stream, {mimeType,audioBitsPerSecond:64000})
       rec.ondataavailable = e => {
         if (work !== job || !e.data.size) return
-        work.size += e.data.size
-        if (work.size > maxBytes) return end(work, 'Размер записи превысил 8 МБ.')
         if (!work.parts.length) work.mime = e.data.type || rec.mimeType || mimeType
         work.parts.push(e.data)
-        if (work.phase === 'recording' && (work.size >= maxBytes - 65536 || !app.fits(b64Length(work.size + 32768)))) stop()
       }
       rec.onerror = () => end(work, 'Запись прервалась. Проверьте доступ к микрофону.')
       rec.onstop = () => finish(work)
@@ -219,6 +224,7 @@ const Voice = (() => {
     slider.value = time
     slider.setAttribute('aria-valuetext', clock(time) + ' из ' + clock(Math.ceil(duration)))
     row.querySelector('small').textContent = clock(time) + ' / ' + clock(Math.ceil(duration))
+    btn.setAttribute('aria-busy',String(!p.ready))
     if (btn.dataset.paused !== String(p.audio.paused)) {
       btn.dataset.paused = String(p.audio.paused)
       btn.innerHTML = p.audio.paused ? play : pause
@@ -232,7 +238,7 @@ const Voice = (() => {
     p.audio.pause()
     p.audio.removeAttribute('src')
     p.audio.load()
-    URL.revokeObjectURL(p.url)
+    if (p.url) URL.revokeObjectURL(p.url)
     if (redraw) refresh()
   }
   function mediaError(p) {
@@ -240,16 +246,41 @@ const Voice = (() => {
     closePlayer()
     app.toast('Не удалось воспроизвести голосовое сообщение на этом устройстве.')
   }
+  function playNow(p) {
+    p.audio.play().catch(err => {
+      if (player !== p || err.name === 'AbortError') return
+      // Safari may require a new tap once asynchronous decryption has finished.
+      if (err.name === 'NotAllowedError') app.toast('Запись готова. Нажмите на воспроизведение ещё раз.')
+      else mediaError(p)
+    })
+  }
+  async function prepare(p) {
+    try {
+      const voice = validate(p.voice)
+      let blob
+      if (voice.ref) {
+        blob = await Store.mediaBlob(p.voice,'voice')
+        if (p !== player) return
+        if (blob.size !== voice.bytes) invalid()
+        await checkBlob(blob,voice.mime)
+      } else {
+        const bytes = decode(voice.data)
+        blob = new Blob([bytes],{type:voice.mime})
+        bytes.fill(0)
+      }
+      if (p !== player) return
+      p.audio.src = p.url = URL.createObjectURL(blob)
+      p.ready = true
+      if (p.intent) playNow(p)
+      update(p)
+    } catch { mediaError(p) }
+  }
   function load(index) {
     const voice = list(app.getDraft())[index]
     if (player?.voice === voice) return player
     closePlayer()
-    const {data,mime} = validate(voice)
-    const bytes = decode(data)
     const audio = new Audio()
-    const url = URL.createObjectURL(new Blob([bytes],{type:mime}))
-    bytes.fill(0)
-    const p = player = {voice,index,audio,url}
+    const p = player = {voice,index,audio}
     audio.ontimeupdate = audio.onpause = audio.onplay = audio.ondurationchange = () => update(p)
     audio.onloadedmetadata = () => {
       if (p !== player) return
@@ -259,7 +290,7 @@ const Voice = (() => {
     audio.onended = () => { if (p === player) closePlayer() }
     audio.onerror = () => mediaError(p)
     audio.preload = 'metadata'
-    audio.src = url
+    prepare(p)
     return p
   }
   function click(e) {
@@ -275,7 +306,8 @@ const Voice = (() => {
     if (action === 'play') {
       if (confirming >= 0) { confirming = -1; refresh() }
       const p = load(i)
-      if (p.audio.paused) p.audio.play().catch(() => mediaError(p))
+      if (!p.ready) p.intent = !p.intent
+      else if (p.audio.paused) playNow(p)
       else p.audio.pause()
       update(p)
       return
@@ -309,5 +341,5 @@ const Voice = (() => {
     closePlayer(false)
     confirming = -1
   }
-  return Object.freeze({button,editor,preview,bind,validate,stop,reset,busy:() => !!job})
+  return Object.freeze({button,editor,preview,bind,validate,checkBlob,stop,reset,busy:() => !!job})
 })()

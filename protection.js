@@ -111,21 +111,22 @@ const Guard=(()=>{
    if(Array.from(fresh.trim()).length<10)return complain('Придумайте пароль не короче 10 символов.')
    if(fresh!==$('#repeatPassword').value)return complain('Пароли не совпадают. Введите их ещё раз.')
   }
-  if(!['enable','newPass','unprotect','bioSetup','enroll','backup','replace'].includes(kind))return
+  if(!['enable','newPass','unprotect','bioSetup','enroll','backup','replace','storage'].includes(kind))return
   if(['newPass','unprotect','bioSetup','backup'].includes(kind)&&!current)return complain('Введите пароль «Листка».')
   if(['enable','newPass'].includes(kind)&&!fresh)return
   if(kind==='enable'&&Store.protectedMode())return
   busy(true)
   let raw
   try{
+   if(kind==='storage')return await Space.commit()
    if(kind==='backup'){
     const restored=await Vault.unlock(dialogState.backup,current)
-    return confirmImport(restored.db,restored.session)
+    return confirmImport(restored.db,restored.session,dialogState.archive)
    }
    if(kind==='replace'){
     const {restored,imported}=dialogState
     if(!restored)return
-    await Store.restore(restored,imported)
+    await Store.restore(restored,imported,dialogState.archive)
     db=restored
     unsaved=false;failure('')
     go('home')
@@ -166,6 +167,7 @@ const Guard=(()=>{
    complain(e instanceof Error&&/^[А-ЯЁ]/.test(e.message)?e.message:'Действие не выполнено. Данные не изменены.')
   }finally{
    raw?.fill(0)
+   showTransfer('')
    sheet.inert=false
    sheet.removeAttribute('aria-busy')
    busy(false)

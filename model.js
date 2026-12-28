@@ -41,17 +41,22 @@
     if (!ok) throw new Error(error)
   }
 
-  const mediaLimit = 40 * 1024 * 1024
+  function encodedBytes(data) {
+    return data.length * .75 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
+  }
+  function itemBytes(item) {
+    if (item?.ref) return item.bytes
+    return encodedBytes(typeof item === 'string' ? item.slice(23) : item.data)
+  }
   const needsProtection = db => db.notes.some(n => n.files?.length || n.voices?.length)
   function noteSize(n) {
-    return (n.photos || []).reduce((s,p)=>s+p.length,0) +
-      (n.files || []).reduce((s,f)=>s+f.data.length,0) +
-      (n.voices || []).reduce((s,v)=>s+v.data.length,0)
+    return ['photos','files','voices'].reduce((sum,group)=>
+      sum+(n[group]||[]).reduce((s,item)=>s+itemBytes(item),0),0)
   }
   const mediaSize = db => db.notes.reduce((s,n)=>s+noteSize(n),0)
 
   // Construct a clean document before any imported content can replace the diary.
-  function validate(db) {
+  function validate(db, protectedData=false) {
     assert(object(db) && Array.isArray(db.folders) && Array.isArray(db.notes), 'Выбери резервную копию «Листка».')
     assert(db.version === 1, 'Эта версия резервной копии не поддерживается.')
     assert(flag(db.large), 'В копии повреждены настройки шрифта.')
@@ -86,7 +91,19 @@
 
     const fontSize = db.fontSize === undefined ? (db.large ? 20 : 17) : db.fontSize
     assert(Number.isInteger(fontSize) && fontSize >= 16 && fontSize <= 26, 'В копии повреждён размер шрифта.')
-    let photoSize = 0, used = 0
+    const refs = new Set()
+    function ref(item,error) {
+      assert(object(item) && typeof item.ref==='string' &&
+        /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(item.ref) && !refs.has(item.ref) &&
+        Number.isSafeInteger(item.bytes) && item.bytes>0, error)
+      refs.add(item.ref)
+      const result = {ref:item.ref,bytes:item.bytes}
+      if (protectedData) {
+        assert(typeof item.k==='string' && /^[A-Za-z0-9+/]{43}=$/.test(item.k),error)
+        result.k = item.k
+      } else assert(item.k===undefined,error)
+      return result
+    }
     const notes = db.notes.map((n,i) => {
       const error = 'Не удалось прочитать заметку № ' + (i+1) + '.'
       assert(object(n) && text(n.title,2000) && text(n.body,1000000) &&
@@ -102,22 +119,27 @@
         return {text:item.text,done:item.done}
       })
       const sources = n.photos === undefined ? [] : n.photos
-      assert(Array.isArray(sources) && sources.length <= 64, error)
+      assert(Array.isArray(sources), error)
       const photos = sources.map(src => {
+        if (object(src)) return ref(src,error)
         assert(text(src,921600) && (src.length - 23) % 4 === 0 &&
           /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(src), error)
-        photoSize += src.length
-        assert(photoSize <= 18874368, 'В копии больше 18 МБ фотографий.')
         return src
       })
       const documents = n.files === undefined ? [] : n.files
       const recordings = n.voices === undefined ? [] : n.voices
-      assert(Array.isArray(documents) && documents.length<=64 &&
-        Array.isArray(recordings) && recordings.length<=32, error)
-      const files = documents.map(f => FileTypes.validate(f))
-      const voices = recordings.map(v => Voice.validate(v))
-      used += noteSize({files,voices,photos})
-      assert(used <= mediaLimit, 'Объём вложений в копии превышает 30 МБ.')
+      assert(Array.isArray(documents) && Array.isArray(recordings), error)
+      const files = documents.map(f => {
+        if (!f?.ref) return FileTypes.validate(f)
+        assert(protectedData && FileTypes.name(f.name)===f.name,error)
+        return {...ref(f,error),name:f.name}
+      })
+      const voices = recordings.map(v => {
+        const {mime,seconds} = Voice.validate(v)
+        if (!v.ref) return {mime,seconds,data:v.data}
+        assert(protectedData,error)
+        return {...ref(v,error),mime,seconds}
+      })
       return {id:n.id, title:n.title, body:n.body, folder:n.folder, date:n.date, time:n.time,
         remind:n.remind, pinned:n.pinned, created:n.created, updated:n.updated, deleted:n.deleted, checks, photos, files, voices}
     })
@@ -221,7 +243,7 @@
     ].map(fold).join('\r\n')
   }
 
-  const api = {id,day,empty,note,validate,needsProtection,noteSize,mediaSize,mediaLimit,path,descendants,removeFolder,reminders,ics}
+  const api = {id,day,empty,note,validate,needsProtection,noteSize,mediaSize,itemBytes,path,descendants,removeFolder,reminders,ics}
   root.Listok = api
   if (typeof module !== 'undefined') module.exports = api
 })(globalThis)
